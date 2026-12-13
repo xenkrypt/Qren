@@ -65,7 +65,7 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.queue.Enqueue(r.Context(), job.ID); err != nil {
 		log.Printf("enqueue %s: %v", job.ID, err)
-		// Don't leave a PENDING job that will never be picked up.
+		// Avoid a PENDING job that was never queued.
 		_ = s.store.UpdateJobStatus(r.Context(), job.ID, model.StatusDeadLetter, 0, "enqueue failed: "+err.Error())
 		writeError(w, http.StatusServiceUnavailable, "failed to enqueue job")
 		return

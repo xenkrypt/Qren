@@ -42,7 +42,7 @@ func TestPoolProcessesJobs(t *testing.T) {
 		want[j.ID] = map[string]string{"ok": model.StatusCompleted, "fail": model.StatusDeadLetter, "unknown": model.StatusDeadLetter}[typ]
 	}
 	pctx, cancel := context.WithCancel(ctx)
-	p := NewPool(s, q, handlers, 2)
+	p := NewPool(s, q, handlers, 2, time.Minute)
 	p.Start(pctx)
 	deadline := time.Now().Add(5 * time.Second)
 	for id, st := range want {
@@ -59,4 +59,10 @@ func TestPoolProcessesJobs(t *testing.T) {
 	}
 	cancel()
 	p.Wait()
+	if l, _ := mr.List(queue.ProcessingKey); len(l) != 0 {
+		t.Fatalf("processing not empty after ack: %v", l)
+	}
+	if mr.Exists(queue.LeasesKey) {
+		t.Fatal("leases not cleared after ack")
+	}
 }

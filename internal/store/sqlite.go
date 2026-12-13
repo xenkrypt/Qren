@@ -13,7 +13,7 @@ import (
 
 var ErrNotFound = errors.New("job not found")
 
-// Fixed-width so TEXT timestamps sort lexicographically.
+// Fixed-width so text timestamps sort correctly.
 const timeFmt = "2006-01-02T15:04:05.000000000Z"
 
 const schema = `
@@ -37,7 +37,7 @@ const cols = `id, type, payload, status, attempts, max_attempts, idempotency_key
 type Store struct{ db *sql.DB }
 
 func Open(path string) (*Store, error) {
-	// Pragmas go in the DSN so every pooled connection gets them.
+	// DSN pragmas apply to every pooled connection.
 	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", path)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -52,7 +52,6 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// CreateJob inserts job, or returns the existing job with the same idempotency key (created=false).
 func (s *Store) CreateJob(ctx context.Context, job *model.Job) (*model.Job, bool, error) {
 	var key any
 	if job.IdempotencyKey != "" {
@@ -82,7 +81,6 @@ func (s *Store) GetJob(ctx context.Context, id string) (*model.Job, error) {
 	return scanJob(s.db.QueryRowContext(ctx, `SELECT `+cols+` FROM jobs WHERE id = ?`, id))
 }
 
-// ListJobs returns newest first; an empty status means all.
 func (s *Store) ListJobs(ctx context.Context, status string, limit int) ([]*model.Job, error) {
 	if limit <= 0 {
 		limit = 50
@@ -121,7 +119,6 @@ func (s *Store) UpdateJobStatus(ctx context.Context, id, status string, attempts
 	return nil
 }
 
-// GetStatusCounts returns a count for every status, zero-filled.
 func (s *Store) GetStatusCounts(ctx context.Context) (map[string]int, error) {
 	counts := make(map[string]int, len(model.Statuses))
 	for _, st := range model.Statuses {
