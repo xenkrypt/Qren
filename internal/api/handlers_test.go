@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,11 @@ import (
 )
 
 func setup(t *testing.T) (http.Handler, *miniredis.Miniredis) {
+	h, mr, _ := setupWithStore(t)
+	return h, mr
+}
+
+func setupWithStore(t *testing.T) (http.Handler, *miniredis.Miniredis, *store.Store) {
 	t.Helper()
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
@@ -25,7 +31,7 @@ func setup(t *testing.T) (http.Handler, *miniredis.Miniredis) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	return NewRouter(s, queue.New(rdb)), mr
+	return NewRouter(s, queue.New(rdb)), mr, s
 }
 
 func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -155,5 +161,44 @@ func TestStats(t *testing.T) {
 	}
 	if st.Jobs[model.StatusPending] != 2 || st.Queues[queue.PendingKey] != 2 || st.Queues[queue.DLQKey] != 0 {
 		t.Fatalf("stats = %+v", st)
+	}
+}
+
+func TestRetryJob(t *testing.T) {
+	h, mr, s := setupWithStore(t)
+	ctx := context.Background()
+	dead := decodeJob(t, do(h, "POST", "/jobs", `{"type":"flaky_task"}`))
+	mr.Del(queue.PendingKey)
+	mr.Lpush(queue.DLQKey, dead.ID)
+	if err := s.UpdateJobStatus(ctx, dead.ID, model.StatusDeadLetter, 3, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	pending := decodeJob(t, do(h, "POST", "/jobs", `{"type":"flaky_task"}`))
+	tests := []struct {
+		name string
+		id   string
+		want int
+	}{
+		{"missing job", "nope", http.StatusNotFound},
+		{"non-DLQ job", pending.ID, http.StatusConflict},
+		{"dead-lettered job", dead.ID, http.StatusOK},
+		{"already retried", dead.ID, http.StatusConflict},
+	}
+	for _, tc := range tests {
+		rec := do(h, "POST", "/jobs/"+tc.id+"/retry", "")
+		if rec.Code != tc.want {
+			t.Fatalf("%s: code = %d, want %d, body %s", tc.name, rec.Code, tc.want, rec.Body)
+		}
+		if tc.want == http.StatusOK {
+			if j := decodeJob(t, rec); j.Status != model.StatusPending || j.Attempts != 0 || j.LastError != "" {
+				t.Fatalf("%s: job = %+v", tc.name, j)
+			}
+		}
+	}
+	if l, _ := mr.List(queue.DLQKey); len(l) != 0 {
+		t.Fatalf("dlq = %v, want empty", l)
+	}
+	if l, _ := mr.List(queue.PendingKey); len(l) != 2 || l[0] != dead.ID {
+		t.Fatalf("pending = %v, want retried job pushed on top of the other", l)
 	}
 }

@@ -29,6 +29,12 @@ func NewPool(s *store.Store, q *queue.Queue, handlers map[string]Handler, count 
 	return &Pool{store: s, queue: q, handlers: handlers, count: count, leaseTimeout: leaseTimeout}
 }
 
+// BackoffDelay returns 2s, 4s, 8s, ... for attempts 1, 2, 3, ...
+func BackoffDelay(attempt int) time.Duration {
+	attempt = min(max(attempt, 0), 30)
+	return time.Duration(1<<attempt) * time.Second
+}
+
 func (p *Pool) Start(ctx context.Context) {
 	for i := 0; i < p.count; i++ {
 		p.wg.Add(1)
@@ -66,7 +72,7 @@ func (p *Pool) run(ctx context.Context) {
 	}
 }
 
-// Returns an error only for store failures; handler errors become DEAD_LETTER.
+// Returns an error only for store/queue failures; handler failures are retried or dead-lettered.
 func (p *Pool) process(ctx context.Context, id string) error {
 	job, err := p.store.GetJob(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -80,14 +86,30 @@ func (p *Pool) process(ctx context.Context, id string) error {
 	if err := p.store.UpdateJobStatus(ctx, id, model.StatusProcessing, attempts, ""); err != nil {
 		return fmt.Errorf("mark processing: %w", err)
 	}
-	status, lastErr := model.StatusCompleted, ""
-	if h, ok := p.handlers[job.Type]; !ok {
-		status, lastErr = model.StatusDeadLetter, fmt.Sprintf("no handler for type %q", job.Type)
-	} else if err := h(ctx, job); err != nil {
-		status, lastErr = model.StatusDeadLetter, err.Error()
+	h, ok := p.handlers[job.Type]
+	if !ok {
+		return p.deadLetter(ctx, job, attempts, fmt.Sprintf("no handler for type %q", job.Type))
 	}
-	if err := p.store.UpdateJobStatus(ctx, id, status, attempts, lastErr); err != nil {
-		return fmt.Errorf("mark %s: %w", status, err)
+	if err := h(ctx, job); err != nil {
+		return p.fail(ctx, job, attempts, err.Error())
 	}
-	return nil
+	return p.store.UpdateJobStatus(ctx, id, model.StatusCompleted, attempts, "")
+}
+
+// fail retries with backoff until MaxAttempts is reached, then dead-letters.
+func (p *Pool) fail(ctx context.Context, job *model.Job, attempts int, msg string) error {
+	if attempts >= job.MaxAttempts {
+		return p.deadLetter(ctx, job, attempts, msg)
+	}
+	if err := p.store.UpdateJobStatus(ctx, job.ID, model.StatusRetrying, attempts, msg); err != nil {
+		return err
+	}
+	return p.queue.ScheduleRetry(ctx, job.ID, BackoffDelay(attempts))
+}
+
+func (p *Pool) deadLetter(ctx context.Context, job *model.Job, attempts int, msg string) error {
+	if err := p.store.UpdateJobStatus(ctx, job.ID, model.StatusDeadLetter, attempts, msg); err != nil {
+		return err
+	}
+	return p.queue.MoveToDLQ(ctx, job.ID)
 }

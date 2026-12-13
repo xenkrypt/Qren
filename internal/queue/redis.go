@@ -66,3 +66,20 @@ func (q *Queue) QueueLengths(ctx context.Context) (map[string]int64, error) {
 		DLQKey:        dlq.Val(),
 	}, nil
 }
+
+func (q *Queue) ScheduleRetry(ctx context.Context, jobID string, delay time.Duration) error {
+	return q.rdb.ZAdd(ctx, DelayedKey, redis.Z{Score: float64(time.Now().Add(delay).Unix()), Member: jobID}).Err()
+}
+
+func (q *Queue) MoveToDLQ(ctx context.Context, jobID string) error {
+	return q.rdb.LPush(ctx, DLQKey, jobID).Err()
+}
+
+func (q *Queue) RequeueFromDLQ(ctx context.Context, jobID string) error {
+	_, err := q.rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
+		p.LRem(ctx, DLQKey, 1, jobID)
+		p.LPush(ctx, PendingKey, jobID)
+		return nil
+	})
+	return err
+}

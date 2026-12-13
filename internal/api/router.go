@@ -17,6 +17,7 @@ func NewRouter(s *store.Store, q *queue.Queue) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /jobs", srv.createJob)
 	mux.HandleFunc("GET /jobs/{id}", srv.getJob)
+	mux.HandleFunc("POST /jobs/{id}/retry", srv.retryJob)
 	mux.HandleFunc("GET /jobs", srv.listJobs)
 	mux.HandleFunc("GET /stats", srv.stats)
 	return mux

@@ -68,9 +68,17 @@ func main() {
 		}
 		return db.UpdateJobStatus(ctx, id, model.StatusPending, job.Attempts, "lease expired")
 	})
+	scheduler := queue.NewScheduler(q, func(ctx context.Context, id string) error {
+		job, err := db.GetJob(ctx, id)
+		if err != nil {
+			return err
+		}
+		return db.UpdateJobStatus(ctx, id, model.StatusPending, job.Attempts, job.LastError)
+	})
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
 	go func() { defer wg.Done(); reaper.Start(ctx) }()
+	go func() { defer wg.Done(); scheduler.Start(ctx) }()
 
 	srv := &http.Server{Addr: ":" + port, Handler: api.NewRouter(db, q), ReadHeaderTimeout: 5 * time.Second}
 	go func() {

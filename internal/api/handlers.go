@@ -126,3 +126,39 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, model.StatsResponse{Jobs: counts, Queues: lengths})
 }
+
+func (s *Server) retryJob(w http.ResponseWriter, r *http.Request) {
+	ctx, id := r.Context(), r.PathValue("id")
+	job, err := s.store.GetJob(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "job not found")
+		return
+	}
+	if err != nil {
+		log.Printf("retry %s: get: %v", id, err)
+		writeError(w, http.StatusInternalServerError, "failed to get job")
+		return
+	}
+	if job.Status != model.StatusDeadLetter {
+		writeError(w, http.StatusConflict, "only DEAD_LETTER jobs can be retried, job is "+job.Status)
+		return
+	}
+	if err := s.store.UpdateJobStatus(ctx, id, model.StatusPending, 0, ""); err != nil {
+		log.Printf("retry %s: update: %v", id, err)
+		writeError(w, http.StatusInternalServerError, "failed to reset job")
+		return
+	}
+	if err := s.queue.RequeueFromDLQ(ctx, id); err != nil {
+		log.Printf("retry %s: requeue: %v", id, err)
+		_ = s.store.UpdateJobStatus(ctx, id, model.StatusDeadLetter, job.Attempts, job.LastError)
+		writeError(w, http.StatusServiceUnavailable, "failed to requeue job")
+		return
+	}
+	job, err = s.store.GetJob(ctx, id)
+	if err != nil {
+		log.Printf("retry %s: reload: %v", id, err)
+		writeError(w, http.StatusInternalServerError, "job requeued but could not be reloaded")
+		return
+	}
+	writeJSON(w, http.StatusOK, job)
+}
