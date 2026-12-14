@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qren</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      colors: {
+        canvas: 'var(--bg-canvas)', surface: 'var(--bg-surface)', subtle: 'var(--bg-subtle)',
+        ink: 'var(--text-primary)', ink2: 'var(--text-secondary)', mute: 'var(--text-muted)',
+        accent: 'var(--accent-primary)', line: 'var(--border-hairline)', strong: 'var(--border-strong)',
+      },
+      fontFamily: { sans: ['var(--font-body)'], mono: ['var(--font-mono)'] },
+      borderRadius: { sm: 'var(--radius-sm)', md: 'var(--radius-md)', lg: 'var(--radius-lg)' },
+    },
+  },
+};
+</script>
+<style>
+:root {
+  --bg-canvas: oklch(0.985 0.004 85);
+  --bg-surface: oklch(1 0 0);
+  --bg-subtle: oklch(0.96 0.006 85);
+  --text-primary: oklch(0.18 0.015 260);
+  --text-secondary: oklch(0.45 0.015 260);
+  --text-muted: oklch(0.58 0.012 260);
+  --accent-primary: oklch(0.48 0.16 250);
+  --accent-hover: oklch(0.42 0.17 250);
+  --accent-subtle: oklch(0.95 0.03 250);
+  --on-accent: oklch(1 0 0);
+  --border-hairline: oklch(0.90 0.008 260);
+  --border-strong: oklch(0.80 0.012 260);
+  --font-display: 'Plus Jakarta Sans', -apple-system, sans-serif;
+  --font-body: 'Plus Jakarta Sans', -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --shadow-subtle: 0 1px 2px oklch(0.18 0.015 260 / 0.05);
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 160ms;
+  --duration-normal: 240ms;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-canvas: oklch(0.16 0.01 260);
+    --bg-surface: oklch(0.2 0.012 260);
+    --bg-subtle: oklch(0.24 0.012 260);
+    --text-primary: oklch(0.96 0.004 85);
+    --text-secondary: oklch(0.76 0.01 260);
+    --text-muted: oklch(0.64 0.012 260);
+    --accent-primary: oklch(0.72 0.13 250);
+    --accent-hover: oklch(0.78 0.12 250);
+    --accent-subtle: oklch(0.28 0.05 250);
+    --on-accent: oklch(0.16 0.01 260);
+    --border-hairline: oklch(0.30 0.01 260);
+    --border-strong: oklch(0.40 0.012 260);
+    --shadow-subtle: none;
+  }
+}
+html { color-scheme: light dark; }
+[hidden] { display: none !important; }
+body { font-weight: 400; font-size: 14px; line-height: 1.5; overflow-x: hidden; }
+h1, h2 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
+.num, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 36px; padding: 0 16px; font: inherit; font-weight: 500; line-height: 1;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--bg-surface); color: var(--text-primary); cursor: pointer;
+  transition-property: transform, opacity, background-color, border-color;
+  transition-duration: var(--duration-fast); transition-timing-function: var(--ease-snappy);
+}
+.btn:hover { background: var(--bg-subtle); }
+.btn:active { transform: scale(0.99); }
+.btn:focus-visible, .field:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+.btn-primary { background: var(--accent-primary); border-color: var(--accent-primary); color: var(--on-accent); }
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn-sm { height: 28px; padding: 0 12px; font-size: 13px; }
+
+.field {
+  display: block; width: 100%; padding: 8px 12px; font: inherit; color: var(--text-primary);
+  background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  transition-property: background-color, border-color;
+  transition-duration: var(--duration-fast); transition-timing-function: var(--ease-snappy);
+}
+.field:hover { border-color: var(--text-muted); }
+.field:disabled { opacity: 0.5; cursor: not-allowed; }
+.field::placeholder { color: var(--text-muted); }
+textarea.field { font-family: var(--font-mono); font-size: 13px; resize: vertical; min-height: 96px; }
+.label { display: block; margin-bottom: 4px; font-size: 13px; color: var(--text-secondary); }
+
+.skeleton { display: block; border-radius: var(--radius-sm); background: var(--bg-subtle); animation: pulse 1.4s var(--ease-snappy) infinite; }
+@keyframes pulse { 50% { opacity: 0.45; } }
+
+.dlq-row {
+  display: grid; align-items: center; column-gap: 16px; row-gap: 4px; padding: 12px 0;
+  border-bottom: 1px solid var(--border-hairline);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "id type act" "att att att" "err err err" "msg msg msg";
+}
+.dlq-head { display: none; }
+.dlq-row .c-id { grid-area: id; } .dlq-row .c-type { grid-area: type; } .dlq-row .c-att { grid-area: att; }
+.dlq-row .c-err { grid-area: err; } .dlq-row .c-act { grid-area: act; } .dlq-row .c-msg { grid-area: msg; }
+@media (min-width: 768px) {
+  .dlq-head { display: grid; }
+  .dlq-row, .dlq-head { grid-template-columns: 5.5rem 9rem 4.5rem minmax(0, 1fr) 5rem; }
+  .dlq-row { grid-template-areas: "id type att err act" ". . . msg msg"; }
+  .dlq-head { column-gap: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--border-hairline); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body class="bg-canvas text-ink font-sans antialiased">
+<header class="border-b border-line">
+  <div class="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
+    <h1 class="text-base">Qren</h1>
+    <p id="updated" class="num text-xs text-mute">Connecting…</p>
+  </div>
+</header>
+
+<main class="mx-auto max-w-6xl space-y-12 px-4 py-8 sm:px-6">
+  <div id="banner" hidden role="alert" class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-strong bg-subtle p-3">
+    <p><span class="text-ink">Can't reach the Qren API.</span> <span id="banner-detail" class="text-ink2"></span></p>
+    <button id="banner-retry" type="button" class="btn btn-sm">Retry now</button>
+  </div>
+
+  <section aria-labelledby="h-status">
+    <h2 id="h-status" class="mb-4 text-sm">Queue status</h2>
+    <dl id="metrics" class="grid grid-cols-2 gap-x-6 gap-y-6 sm:grid-cols-4 lg:grid-cols-7"></dl>
+  </section>
+
+  <div class="grid gap-12 lg:grid-cols-[22rem_minmax(0,1fr)]">
+    <section aria-labelledby="h-enqueue" class="min-w-0">
+      <h2 id="h-enqueue" class="mb-4 text-sm">Enqueue a job</h2>
+      <form id="job-form" class="space-y-4" novalidate>
+        <div>
+          <label class="label" for="f-type">Job type</label>
+          <input id="f-type" class="field" list="job-types" value="send_email" required autocomplete="off" spellcheck="false">
+          <datalist id="job-types"><option value="send_email"><option value="webhook_delivery"><option value="flaky_task"></datalist>
+        </div>
+        <div>
+          <label class="label" for="f-payload">Payload (JSON)</label>
+          <textarea id="f-payload" class="field" rows="4" spellcheck="false"></textarea>
+          <p id="payload-error" class="mt-1 text-ink2" hidden></p>
+        </div>
+        <div class="grid grid-cols-[6rem_minmax(0,1fr)] gap-4">
+          <div>
+            <label class="label" for="f-max">Max attempts</label>
+            <input id="f-max" class="field num" type="number" min="1" max="10" value="3">
+          </div>
+          <div>
+            <label class="label" for="f-key">Idempotency key</label>
+            <input id="f-key" class="field mono" placeholder="optional" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+        <button id="submit" class="btn btn-primary" type="submit">Enqueue job</button>
+        <p id="form-result" class="text-ink2" role="status" aria-live="polite"></p>
+      </form>
+
+      <div class="mt-8 border-t border-line pt-6">
+        <p class="mb-3 text-ink2">Sends 250 jobs across send_email, webhook_delivery and flaky_task. About 3 in 10 flaky tasks fail on each attempt, so retries and dead letters appear as they run.</p>
+        <button id="burst" class="btn" type="button">Simulate traffic burst (250 jobs)</button>
+        <p id="burst-result" class="num mt-3 text-xs text-ink2" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section aria-labelledby="h-dlq" class="min-w-0">
+      <div class="mb-4 flex items-baseline justify-between gap-4">
+        <h2 id="h-dlq" class="text-sm">Dead-letter queue</h2>
+        <p id="dlq-count" class="num text-xs text-mute"></p>
+      </div>
+      <div id="dlq"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const POLL_MS = 2000;
+const BURST_SIZE = 250;
+const BURST_CONCURRENCY = 20;
+const METRICS = [
+  ['PENDING', 'Pending'], ['PROCESSING', 'Processing'], ['RETRYING', 'Retrying'], ['COMPLETED', 'Completed'],
+  ['DEAD_LETTER', 'Dead letter'], ['workers', 'Active workers'], ['uptime', 'Uptime'],
+];
+const $ = (sel) => document.querySelector(sel);
+
+// Builds DOM nodes without innerHTML so job data (e.g. last_error) is never parsed as markup.
+function h(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'onclick') n.addEventListener('click', v);
+    else n.setAttribute(k, v);
+  }
+  n.append(...kids);
+  return n;
+}
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  let body = null;
+  try { body = await res.json(); } catch { /* empty body */ }
+  if (!res.ok) throw Object.assign(new Error(body?.error || `HTTP ${res.status}`), { status: res.status });
+  return { status: res.status, body };
+}
+
+const fmtInt = (n) => Number(n).toLocaleString('en-US');
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), hr = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  if (d) return `${d}d ${hr}h`;
+  if (hr) return `${hr}h ${String(m).padStart(2, '0')}m`;
+  if (m) return `${m}m ${String(sec).padStart(2, '0')}s`;
+  return `${sec}s`;
+}
+const shortId = (id) => id.slice(0, 8);
+
+// ---- Metrics ----
+const metricEls = {};
+for (const [key, label] of METRICS) {
+  const value = h('dd', { class: 'num skeleton h-8 w-14 text-[28px] leading-8' });
+  metricEls[key] = value;
+  $('#metrics').append(h('div', {}, h('dt', { class: 'mb-1 text-xs text-ink2' }, label), value));
+}
+let statsLoaded = false;
+let dlqTotal = 0;
+
+function setMetric(key, text) {
+  const el = metricEls[key];
+  el.classList.remove('skeleton', 'h-8', 'w-14');
+  el.textContent = text;
+}
+
+function renderStats(s) {
+  for (const status of ['PENDING', 'PROCESSING', 'RETRYING', 'COMPLETED', 'DEAD_LETTER']) setMetric(status, fmtInt(s.jobs[status] ?? 0));
+  setMetric('workers', fmtInt(s.workers));
+  setMetric('uptime', fmtUptime(s.uptime_seconds));
+  dlqTotal = s.jobs.DEAD_LETTER ?? 0;
+  statsLoaded = true;
+  $('#updated').textContent = `Updated ${new Date().toLocaleTimeString('en-GB')}`;
+}
+
+// ---- Dead-letter inspector ----
+const dlqEl = $('#dlq');
+const retrying = new Set();
+let dlqSig = null;
+
+function skeletonRows(n) {
+  const rows = [];
+  for (let i = 0; i < n; i++) {
+    rows.push(h('div', { class: 'dlq-row' },
+      h('span', { class: 'skeleton c-id h-5 w-16' }), h('span', { class: 'skeleton c-type h-5 w-24' }),
+      h('span', { class: 'skeleton c-att h-5 w-10' }), h('span', { class: 'skeleton c-err h-5 w-full max-w-xs' }),
+      h('span', { class: 'skeleton c-act h-7 w-16' })));
+  }
+  return rows;
+}
+dlqEl.append(...skeletonRows(3));
+
+function dlqHead() {
+  return h('div', { class: 'dlq-head text-xs text-mute', 'aria-hidden': 'true' },
+    h('span', {}, 'ID'), h('span', {}, 'Type'), h('span', {}, 'Attempts'), h('span', {}, 'Last error'), h('span'));
+}
+
+function dlqRow(job) {
+  const busy = retrying.has(job.id);
+  const msg = h('p', { class: 'c-msg text-ink2', role: 'status' });
+  const btn = h('button', { class: 'btn btn-sm c-act', type: 'button', 'aria-label': `Retry job ${shortId(job.id)}` }, busy ? 'Retrying…' : 'Retry');
+  btn.disabled = busy;
+  btn.addEventListener('click', () => retryJob(job.id, btn, msg));
+  return h('div', { class: 'dlq-row', 'data-id': job.id },
+    h('span', { class: 'mono c-id text-xs text-ink2', title: job.id }, shortId(job.id)),
+    h('span', { class: 'mono c-type truncate text-xs', title: job.type }, job.type),
+    h('span', { class: 'num c-att text-xs text-ink2' }, `${job.attempts}/${job.max_attempts}`),
+    h('span', { class: 'mono c-err break-words text-xs text-ink2' }, job.last_error || '—'),
+    btn, msg);
+}
+
+function renderDlq(jobs) {
+  const sig = JSON.stringify([dlqTotal, jobs.map((j) => [j.id, j.attempts, j.last_error])]);
+  if (sig === dlqSig) return;
+  dlqSig = sig;
+  $('#dlq-count').textContent = dlqTotal > jobs.length ? `Showing ${jobs.length} of ${fmtInt(dlqTotal)}` : `${fmtInt(jobs.length)} ${jobs.length === 1 ? 'job' : 'jobs'}`;
+  if (jobs.length === 0) {
+    dlqEl.replaceChildren(h('div', { class: 'py-8' },
+      h('p', { class: 'text-ink' }, 'No dead-lettered jobs.'),
+      h('p', { class: 'mb-4 mt-1 max-w-md text-ink2' }, 'A job lands here after it fails all of its attempts. Send a burst to see retries and failures in action.'),
+      h('button', { class: 'btn btn-primary', type: 'button', onclick: runBurst }, 'Simulate traffic burst')));
+    return;
+  }
+  dlqEl.replaceChildren(dlqHead(), ...jobs.map(dlqRow));
+}
+
+async function retryJob(id, btn, msg) {
+  retrying.add(id);
+  btn.disabled = true;
+  btn.textContent = 'Retrying…';
+  msg.textContent = '';
+  try {
+    await api(`/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' });
+    retrying.delete(id);
+    btn.closest('.dlq-row')?.remove();
+    dlqTotal = Math.max(0, dlqTotal - 1);
+    dlqSig = null;
+    refresh();
+  } catch (err) {
+    retrying.delete(id);
+    btn.disabled = false;
+    btn.textContent = 'Retry';
+    msg.textContent = `Couldn't retry this job: ${err.message}.`;
+  }
+}
+
+// ---- Polling and connection errors ----
+let inflight = false;
+let dlqLoaded = false;
+
+function setBanner(detail) {
+  $('#banner').hidden = detail === null;
+  if (detail !== null) $('#banner-detail').textContent = detail;
+}
+
+async function refresh() {
+  if (inflight) return;
+  inflight = true;
+  const [stats, dlq] = await Promise.allSettled([api('/stats'), api('/jobs?status=DEAD_LETTER&limit=50')]);
+  if (stats.status === 'fulfilled') renderStats(stats.value.body);
+  if (dlq.status === 'fulfilled') { dlqLoaded = true; renderDlq(dlq.value.body); }
+  const failed = [stats, dlq].find((r) => r.status === 'rejected');
+  if (failed) {
+    const e = failed.reason;
+    setBanner(e.status ? `The server answered with an error: ${e.message}.` : 'The server isn\'t responding. Retrying every 2 seconds.');
+    if (!statsLoaded) for (const [key] of METRICS) setMetric(key, '—');
+    if (!dlqLoaded) dlqEl.replaceChildren(h('p', { class: 'py-8 text-ink2' }, 'Dead-letter jobs couldn\'t be loaded.'));
+  } else {
+    setBanner(null);
+  }
+  inflight = false;
+}
+$('#banner-retry').addEventListener('click', refresh);
+setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+refresh();
+
+// ---- Enqueue form ----
+$('#f-payload').value = '{\n  "to": "m.okafor@harborline.example",\n  "template": "invoice_reminder",\n  "invoice": "INV-20418"\n}';
+
+$('#job-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const result = $('#form-result'), perr = $('#payload-error');
+  result.textContent = '';
+  perr.hidden = true;
+  const type = $('#f-type').value.trim();
+  if (!type) { result.textContent = 'Enter a job type.'; return; }
+  let payload = {};
+  const raw = $('#f-payload').value.trim();
+  if (raw) {
+    try { payload = JSON.parse(raw); } catch (err) { perr.textContent = `Payload isn't valid JSON: ${err.message}.`; perr.hidden = false; return; }
+  }
+  const body = { type, payload, max_attempts: Number($('#f-max').value) || 3, idempotency_key: $('#f-key').value.trim() };
+  const btn = $('#submit');
+  btn.disabled = true;
+  try {
+    const { status, body: job } = await api('/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    result.replaceChildren(status === 202 ? 'Queued job ' : 'Duplicate key. Returned existing job ', h('span', { class: 'mono text-xs text-ink' }, shortId(job.id)), status === 202 ? '.' : ` (${job.status.toLowerCase().replace('_', ' ')}).`);
+    refresh();
+  } catch (err) {
+    result.textContent = `Couldn't enqueue the job: ${err.message}.`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ---- Traffic burst ----
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const burstJobs = [
+  () => ({ type: 'send_email', payload: { to: `${pick(['a.silva', 'j.tanaka', 'r.haddad', 'l.novak'])}@harborline.example`, template: pick(['invoice_reminder', 'shipment_update', 'password_reset']) } }),
+  () => ({ type: 'webhook_delivery', payload: { url: 'https://hooks.harborline.example/orders', event: pick(['order.created', 'order.shipped', 'refund.issued']), order_id: `ORD-${10000 + Math.floor(Math.random() * 90000)}` } }),
+  () => ({ type: 'flaky_task', payload: { report: pick(['daily_settlement', 'inventory_sync', 'carrier_rates']) } }),
+];
+
+async function runBurst() {
+  const btn = $('#burst'), out = $('#burst-result');
+  btn.disabled = true;
+  let next = 0, sent = 0, failed = 0;
+  const update = () => { out.textContent = `Queued ${sent} of ${BURST_SIZE}${failed ? `, ${failed} failed` : ''}`; };
+  update();
+  const worker = async () => {
+    while (next < BURST_SIZE) {
+      next++;
+      try {
+        await api('/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pick(burstJobs)()) });
+        sent++;
+      } catch { failed++; }
+      update();
+    }
+  };
+  await Promise.all(Array.from({ length: BURST_CONCURRENCY }, worker));
+  btn.disabled = false;
+  out.textContent = failed ? `Queued ${sent} jobs. ${failed} failed, check that the server is running.` : `Queued ${sent} jobs.`;
+  refresh();
+}
+$('#burst').addEventListener('click', runBurst);
+</script>
+</body>
+</html>

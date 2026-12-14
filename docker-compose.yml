@@ -1,0 +1,22 @@
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  qren:
+    build: .
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_ADDR: redis:6379
+      WORKER_COUNT: 8
+    volumes:
+      - qren-data:/data
+    ports:
+      - "8080:8080"
+volumes:
+  qren-data:

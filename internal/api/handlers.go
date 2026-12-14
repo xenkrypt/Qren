@@ -6,10 +6,12 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/xenkrypt/qren/internal/model"
 	"github.com/xenkrypt/qren/internal/store"
+	"github.com/xenkrypt/qren/web"
 )
 
 const (
@@ -124,7 +126,9 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to get stats")
 		return
 	}
-	writeJSON(w, http.StatusOK, model.StatsResponse{Jobs: counts, Queues: lengths})
+	writeJSON(w, http.StatusOK, model.StatsResponse{
+		Jobs: counts, Queues: lengths, Workers: s.workers, UptimeSeconds: int64(time.Since(s.started).Seconds()),
+	})
 }
 
 func (s *Server) retryJob(w http.ResponseWriter, r *http.Request) {
@@ -161,4 +165,9 @@ func (s *Server) retryJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, job)
+}
+
+func (s *Server) index(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(web.Index)
 }

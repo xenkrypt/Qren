@@ -80,7 +80,7 @@ func main() {
 	go func() { defer wg.Done(); reaper.Start(ctx) }()
 	go func() { defer wg.Done(); scheduler.Start(ctx) }()
 
-	srv := &http.Server{Addr: ":" + port, Handler: api.NewRouter(db, q), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: ":" + port, Handler: api.NewRouter(db, q, workers), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("http: %v", err)

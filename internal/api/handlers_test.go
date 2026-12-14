@@ -31,7 +31,7 @@ func setupWithStore(t *testing.T) (http.Handler, *miniredis.Miniredis, *store.St
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	return NewRouter(s, queue.New(rdb)), mr, s
+	return NewRouter(s, queue.New(rdb), 4), mr, s
 }
 
 func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -159,6 +159,9 @@ func TestStats(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &st) != nil {
 		t.Fatalf("stats: %d %s", rec.Code, rec.Body)
 	}
+	if st.Workers != 4 || st.UptimeSeconds < 0 {
+		t.Fatalf("workers=%d uptime=%d", st.Workers, st.UptimeSeconds)
+	}
 	if st.Jobs[model.StatusPending] != 2 || st.Queues[queue.PendingKey] != 2 || st.Queues[queue.DLQKey] != 0 {
 		t.Fatalf("stats = %+v", st)
 	}
@@ -200,5 +203,16 @@ func TestRetryJob(t *testing.T) {
 	}
 	if l, _ := mr.List(queue.PendingKey); len(l) != 2 || l[0] != dead.ID {
 		t.Fatalf("pending = %v, want retried job pushed on top of the other", l)
+	}
+}
+
+func TestIndex(t *testing.T) {
+	h, _ := setup(t)
+	rec := do(h, "GET", "/", "")
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || !strings.Contains(rec.Body.String(), "Qren") {
+		t.Fatalf("index: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	if rec := do(h, "GET", "/nope", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown path: %d, want 404", rec.Code)
 	}
 }

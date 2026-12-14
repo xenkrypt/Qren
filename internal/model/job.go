@@ -45,6 +45,8 @@ type CreateJobRequest struct {
 }
 
 type StatsResponse struct {
-	Jobs   map[string]int   `json:"jobs"`
-	Queues map[string]int64 `json:"queues"`
+	Jobs          map[string]int   `json:"jobs"`
+	Queues        map[string]int64 `json:"queues"`
+	Workers       int              `json:"workers"`
+	UptimeSeconds int64            `json:"uptime_seconds"`
 }
