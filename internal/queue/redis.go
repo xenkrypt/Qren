@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -25,18 +26,38 @@ func (q *Queue) Enqueue(ctx context.Context, jobID string) error {
 	return q.rdb.LPush(ctx, PendingKey, jobID).Err()
 }
 
-// Crash between BLMOVE and HSET leaves a job in processing with no lease.
+// leaseScript moves a job from pending to processing and records its lease in
+// one atomic step. Redis runs a script without interleaving other commands, so a
+// job can never be in qren:processing without a lease entry: the reaper, which
+// only scans leases, would otherwise never find it.
+var leaseScript = redis.NewScript(`
+local id = redis.call('LMOVE', KEYS[1], KEYS[2], 'RIGHT', 'LEFT')
+if not id then return false end
+redis.call('HSET', KEYS[3], id, ARGV[1])
+return id`)
+
+// leasePollInterval is how long LeaseJob waits before returning "" on an empty
+// queue. Lua scripts cannot block, so idle workers poll instead of using BLMOVE.
+const leasePollInterval = 50 * time.Millisecond
+
+// LeaseJob atomically claims the oldest pending job and stamps a lease expiry.
+// It returns "" if no job was available.
 func (q *Queue) LeaseJob(ctx context.Context, leaseDuration time.Duration) (string, error) {
-	id, err := q.rdb.BLMove(ctx, PendingKey, ProcessingKey, "RIGHT", "LEFT", 2*time.Second).Result()
+	expiry := strconv.FormatInt(time.Now().Add(leaseDuration).Unix(), 10)
+	res, err := leaseScript.Run(ctx, q.rdb, []string{PendingKey, ProcessingKey, LeasesKey}, expiry).Result()
 	if errors.Is(err, redis.Nil) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(leasePollInterval):
+		}
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	expiry := strconv.FormatInt(time.Now().Add(leaseDuration).Unix(), 10)
-	if err := q.rdb.HSet(ctx, LeasesKey, id, expiry).Err(); err != nil {
-		return "", err
+	id, ok := res.(string)
+	if !ok {
+		return "", fmt.Errorf("lease: unexpected script result %T", res)
 	}
 	return id, nil
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/xenkrypt/qren/internal/metrics"
 	"github.com/xenkrypt/qren/internal/model"
 	"github.com/xenkrypt/qren/internal/store"
 	"github.com/xenkrypt/qren/web"
@@ -62,6 +63,7 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !created {
+		metrics.Default.JobDeduplicated()
 		writeJSON(w, http.StatusOK, job)
 		return
 	}
@@ -72,6 +74,7 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "failed to enqueue job")
 		return
 	}
+	metrics.Default.JobSubmitted()
 	writeJSON(w, http.StatusAccepted, job)
 }
 
@@ -128,6 +131,27 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, model.StatsResponse{
 		Jobs: counts, Queues: lengths, Workers: s.workers, UptimeSeconds: int64(time.Since(s.started).Seconds()),
+	})
+}
+
+// metrics serves Prometheus text format. Gauges are sampled live from SQLite
+// and Redis; counters come from the in-process registry.
+func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
+	counts, err := s.store.GetStatusCounts(r.Context())
+	if err != nil {
+		log.Printf("metrics: status counts: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to collect metrics")
+		return
+	}
+	lengths, err := s.queue.QueueLengths(r.Context())
+	if err != nil {
+		log.Printf("metrics: queue lengths: %v", err)
+		writeError(w, http.StatusInternalServerError, "failed to collect metrics")
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	metrics.Default.Write(w, metrics.Gauges{
+		JobsByStatus: counts, QueueDepth: lengths, Workers: s.workers, UptimeSeconds: time.Since(s.started).Seconds(),
 	})
 }
 

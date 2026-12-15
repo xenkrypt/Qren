@@ -1,9 +1,12 @@
-.PHONY: run test bench docker-up docker-down
+.PHONY: run vet test bench docker-up docker-down
 
 run:
 	go run ./cmd/server
 
-test:
+vet:
+	go vet ./...
+
+test: vet
 	go test -race ./...
 
 bench:

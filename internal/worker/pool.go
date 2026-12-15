@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xenkrypt/qren/internal/metrics"
 	"github.com/xenkrypt/qren/internal/model"
 	"github.com/xenkrypt/qren/internal/queue"
 	"github.com/xenkrypt/qren/internal/store"
@@ -62,6 +63,7 @@ func (p *Pool) run(ctx context.Context) {
 		// Detached so in-flight jobs finish during shutdown.
 		jobCtx := context.WithoutCancel(ctx)
 		if err := p.process(jobCtx, id); err != nil {
+			metrics.Default.JobProcessed(metrics.OutcomeError)
 			// No ack: the reaper re-queues it after the lease expires.
 			log.Printf("job %s: %v (left for lease reaper)", id, err)
 			continue
@@ -90,10 +92,17 @@ func (p *Pool) process(ctx context.Context, id string) error {
 	if !ok {
 		return p.deadLetter(ctx, job, attempts, fmt.Sprintf("no handler for type %q", job.Type))
 	}
-	if err := h(ctx, job); err != nil {
+	start := time.Now()
+	err = h(ctx, job)
+	metrics.Default.ObserveDuration(time.Since(start).Seconds())
+	if err != nil {
 		return p.fail(ctx, job, attempts, err.Error())
 	}
-	return p.store.UpdateJobStatus(ctx, id, model.StatusCompleted, attempts, "")
+	if err := p.store.UpdateJobStatus(ctx, id, model.StatusCompleted, attempts, ""); err != nil {
+		return err
+	}
+	metrics.Default.JobProcessed(metrics.OutcomeCompleted)
+	return nil
 }
 
 // fail retries with backoff until MaxAttempts is reached, then dead-letters.
@@ -104,12 +113,20 @@ func (p *Pool) fail(ctx context.Context, job *model.Job, attempts int, msg strin
 	if err := p.store.UpdateJobStatus(ctx, job.ID, model.StatusRetrying, attempts, msg); err != nil {
 		return err
 	}
-	return p.queue.ScheduleRetry(ctx, job.ID, BackoffDelay(attempts))
+	if err := p.queue.ScheduleRetry(ctx, job.ID, BackoffDelay(attempts)); err != nil {
+		return err
+	}
+	metrics.Default.JobProcessed(metrics.OutcomeRetried)
+	return nil
 }
 
 func (p *Pool) deadLetter(ctx context.Context, job *model.Job, attempts int, msg string) error {
 	if err := p.store.UpdateJobStatus(ctx, job.ID, model.StatusDeadLetter, attempts, msg); err != nil {
 		return err
 	}
-	return p.queue.MoveToDLQ(ctx, job.ID)
+	if err := p.queue.MoveToDLQ(ctx, job.ID); err != nil {
+		return err
+	}
+	metrics.Default.JobProcessed(metrics.OutcomeDeadLettered)
+	return nil
 }

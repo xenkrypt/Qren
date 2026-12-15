@@ -1,11 +1,20 @@
-# Qren
+<div align="center">
 
-**A self-hosted distributed task queue and fault-tolerant background worker engine, written in Go.**
+# **Qren**
 
+### **A self-hosted distributed task queue and fault-tolerant worker engine, written in Go**
+
+![CI](https://github.com/xenkrypt/qren/actions/workflows/ci.yml/badge.svg)
 ![Go](https://img.shields.io/badge/Go-1.26-00ADD8.svg?logo=go&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D.svg?logo=redis&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-pure_Go-003B57.svg?logo=sqlite&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-compose-2496ED.svg?logo=docker&logoColor=white)
+
+<br>
+
+<img src="docs/dashboard.gif" alt="Qren dashboard: enqueueing a job, a 250-job burst draining, and the dead-letter queue" width="900">
+
+</div>
 
 ## About
 
@@ -16,11 +25,12 @@ It ships as a single Go binary with an embedded dashboard. Redis holds the queue
 ## Features
 
 - **Idempotent ingestion:** reusing an `idempotency_key` returns the original job (`200`) instead of creating a duplicate (`202`).
-- **Crash-safe leasing:** workers claim jobs with an atomic Redis `BLMOVE`, and a lease reaper re-queues any job whose worker died mid-run.
+- **Crash-safe leasing:** workers claim a job and stamp its lease in a single Lua script, so a job is never in flight without a lease, and a reaper re-queues any job whose worker died mid-run.
 - **Exponential backoff:** failed jobs wait in a sorted set for 2s, 4s, 8s... before a scheduler puts them back on the queue.
 - **Dead-letter queue and replay:** jobs that use up their attempts are isolated and can be replayed from the API or the dashboard.
 - **Graceful shutdown:** on SIGINT/SIGTERM the server drains HTTP requests and lets in-flight jobs finish.
 - **Operational dashboard:** live queue metrics, a job console, a traffic-burst simulator and a dead-letter inspector, served from the same binary.
+- **Observability:** a Prometheus `/metrics` endpoint exposes throughput, outcomes, handler latency histogram, queue depth and lease reclaims.
 - **Benchmark CLI:** measures p50/p95/p99 ingestion latency and end-to-end drain rate, and verifies idempotency under concurrency.
 
 ## How it works
@@ -39,7 +49,7 @@ flowchart LR
         DLQ["qren:dlq"]
     end
 
-    Pending -->|"BLMOVE + lease"| Processing
+    Pending -->|"Lua: LMOVE + lease"| Processing
     Processing --> Workers["Worker pool"]
     Workers -->|"success: ack"| Done(["COMPLETED"])
     Workers -->|"failure, attempts left"| Delayed
@@ -71,7 +81,7 @@ stateDiagram-v2
 | --- | --- | --- |
 | Language | Go 1.26 | Goroutines and `context` make the worker pool and shutdown simple |
 | HTTP | `net/http` `ServeMux` | Go 1.22 method and path routing, so no web framework is needed |
-| Queue | Redis 7 via `go-redis/v9` | Atomic `BLMOVE`, sorted sets for delays, Lua for race-free hand-offs |
+| Queue | Redis 7 via `go-redis/v9` | Lua scripts for atomic lease, sorted sets for delays, Lua for race-free hand-offs |
 | Storage | SQLite via `modernc.org/sqlite` | Pure Go with no CGO, WAL mode, durable job history |
 | Frontend | HTML, vanilla JS, Tailwind CDN | One embedded file, no build step |
 | Testing | `testing`, `httptest`, `miniredis` | Deterministic tests with no real Redis required |
@@ -87,9 +97,11 @@ internal/
   api/           routes and handlers
   model/         Job, statuses, request and response types
   queue/         Redis queue, delayed scheduler, lease reaper
+  metrics/       dependency-free Prometheus exporter
   store/         SQLite schema and queries
   worker/        worker pool, backoff and job handlers
 web/             embedded dashboard
+docs/            dashboard GIF
 ```
 
 ## Getting started
@@ -136,6 +148,7 @@ Built-in job types: `send_email` (~30ms), `webhook_delivery` (~50ms) and `flaky_
 | `GET` | `/jobs/{id}` | Fetch one job |
 | `POST` | `/jobs/{id}/retry` | Replay a `DEAD_LETTER` job. Returns `409` if it is in any other state |
 | `GET` | `/stats` | Counts by status, Redis queue lengths, worker count, uptime |
+| `GET` | `/metrics` | Prometheus text format: counters, handler-duration histogram, queue depth, jobs by status |
 | `GET` | `/` | Dashboard |
 
 ## Benchmark
@@ -159,14 +172,15 @@ Load testing found a real bug along the way: concurrent writers hit `SQLITE_BUSY
 ## Design notes
 
 - **Delivery is at-least-once.** A job can run twice if a worker finishes just as its lease expires, so handlers should be idempotent.
-- **Hand-offs are atomic.** The reaper and scheduler move jobs between Redis structures with Lua scripts, so two instances can never enqueue the same job twice.
-- **Known gap:** a crash in the instant between `BLMOVE` and recording the lease leaves a job in `qren:processing` without a lease. Closing it needs a single Lua script for leasing.
+- **Hand-offs are atomic.** Leasing, reaping and scheduling each move jobs between Redis structures inside one Lua script, so two instances can never claim or enqueue the same job twice.
+- **Leasing was a two-step bug, now one step.** The first version used `BLMOVE` then `HSET`: a crash between them left a job in `qren:processing` with no lease, invisible to the reaper. Redis runs a Lua script without interleaving, so `LMOVE` plus the lease write now happen together. The trade-off: scripts cannot block, so idle workers poll every 50ms instead of blocking on `BLMOVE`.
+- **Metrics are sampled, not stored.** Counters live in process; queue depth and per-status counts are read from Redis and SQLite at scrape time so they cannot drift. Counters reset on restart, which is normal for Prometheus `rate()`.
 - **SQLite is a single writer.** That is plenty for this workload, but it is the first thing to replace if ingestion needs to scale across several servers.
 
 ## Testing
 
 ```sh
-go test -race ./...
+go vet ./... && go test -race ./...
 ```
 
-Covers store idempotency, the API (including dedup, replay and `409` handling), queue leasing, the reaper, the scheduler, backoff and the worker pool. The race detector needs a C compiler; the build itself is pure Go.
+Covers store idempotency, the API (dedup, replay, `409` handling), queue leasing under a 16-worker race, the reaper, the scheduler, backoff, the worker pool and the metrics exporter. CI runs the same commands on every push and pull request.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/xenkrypt/qren/internal/metrics"
 )
 
 // Lua keeps reclaim atomic: skip if the lease was acked or renewed since HGETALL.
@@ -64,6 +65,7 @@ func (r *Reaper) reapOnce(ctx context.Context) error {
 		if moved == 0 {
 			continue
 		}
+		metrics.Default.LeaseReclaimed()
 		slog.Warn("reclaimed expired lease", "job_id", id, "expired_at", time.Unix(expiry, 0).UTC())
 		if r.onReclaim != nil {
 			if err := r.onReclaim(ctx, id); err != nil {

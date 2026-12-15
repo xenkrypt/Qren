@@ -216,3 +216,28 @@ func TestIndex(t *testing.T) {
 		t.Fatalf("unknown path: %d, want 404", rec.Code)
 	}
 }
+
+func TestMetricsEndpoint(t *testing.T) {
+	h, _ := setup(t)
+	do(h, "POST", "/jobs", `{"type":"send_email","idempotency_key":"m1"}`)
+	do(h, "POST", "/jobs", `{"type":"send_email","idempotency_key":"m1"}`) // duplicate
+	rec := do(h, "GET", "/metrics", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain; version=0.0.4") {
+		t.Fatalf("content-type = %q", ct)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"# TYPE qren_jobs_submitted_total counter",
+		"# TYPE qren_job_duration_seconds histogram",
+		`qren_queue_depth{queue="qren:pending"} 1`,
+		`qren_jobs{status="PENDING"} 1`,
+		"qren_workers 4",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics missing %q\n%s", want, body)
+		}
+	}
+}

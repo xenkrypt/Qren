@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -164,5 +165,74 @@ func TestRetryAndDLQ(t *testing.T) {
 	}
 	if l, _ := mr.List(PendingKey); len(l) != 1 || l[0] != "a" {
 		t.Fatalf("pending = %v", l)
+	}
+}
+
+func TestLeaseJobEmptyQueue(t *testing.T) {
+	q, mr := setup(t)
+	id, err := q.LeaseJob(context.Background(), time.Minute)
+	if err != nil || id != "" {
+		t.Fatalf("lease on empty queue = %q, %v; want empty id and no error", id, err)
+	}
+	if mr.Exists(ProcessingKey) || mr.Exists(LeasesKey) {
+		t.Fatal("empty lease must not create processing or lease entries")
+	}
+}
+
+func TestLeaseJobStopsOnCancel(t *testing.T) {
+	q, _ := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	if _, err := q.LeaseJob(ctx, time.Minute); err == nil && time.Since(start) > time.Second {
+		t.Fatal("lease ignored a cancelled context")
+	}
+}
+
+// The crash-safety invariant: every job in processing has a lease, and every
+// job is leased exactly once, even with many workers racing.
+func TestLeaseJobAtomicUnderConcurrency(t *testing.T) {
+	q, mr := setup(t)
+	ctx := context.Background()
+	const jobs, workers = 200, 16
+	for i := 0; i < jobs; i++ {
+		q.Enqueue(ctx, "job-"+strconv.Itoa(i))
+	}
+	var mu sync.Mutex
+	seen := map[string]int{}
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				id, err := q.LeaseJob(ctx, time.Minute)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if id == "" {
+					return
+				}
+				mu.Lock()
+				seen[id]++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(seen) != jobs {
+		t.Fatalf("leased %d distinct jobs, want %d", len(seen), jobs)
+	}
+	for id, n := range seen {
+		if n != 1 {
+			t.Fatalf("job %s leased %d times", id, n)
+		}
+		if mr.HGet(LeasesKey, id) == "" {
+			t.Fatalf("job %s is in processing without a lease", id)
+		}
+	}
+	if l, _ := mr.List(ProcessingKey); len(l) != jobs {
+		t.Fatalf("processing has %d jobs, want %d", len(l), jobs)
 	}
 }
